@@ -1,7 +1,6 @@
 <?php
-// session_start();
 $errors = $_SESSION['errors'] ?? [];
-unset($_SESSION['errors']); // Hapus error setelah ditampilkan
+unset($_SESSION['errors']); 
 ?>
 
 <!DOCTYPE html>

@@ -3,173 +3,216 @@
 namespace App\Controllers;
 
 use App\Models\ProdukModel;
+use App\Models\SatuanModel;
+use App\Models\KategoriModel;
 use CodeIgniter\Controller;
 
 class Produk extends Controller
 {
     protected $produkModel;
+    protected $satuanModel;
+    protected $kategoriModel;
 
     public function __construct()
     {
-        $this->produkModel = new ProdukModel();
-        // Helpers form dan url diperlukan untuk validasi dan redirect
-        helper(['form', 'url']);
+        $this->produkModel   = new ProdukModel();
+        $this->satuanModel   = new SatuanModel();
+        $this->kategoriModel = new KategoriModel();
+        helper(['form', 'url', 'number']);
     }
 
-    // A. Tampilkan Form Tambah Produk (CREATE - VIEW)
-    public function tambah()
-    {
-        $data = [
-            'title' => 'Tambah Produk Baru',
-            'validation' => \Config\Services::validation()
-        ];
-
-        // Memuat View: app/Views/produk/tambah.php
-        return view('produk/tambah', $data);
-    }
-
-    // B. Simpan Data Produk Baru (CREATE - ACTION)
-    public function save()
-    {
-        // 1. Tentukan Aturan Validasi
-        $rules = [
-            'kategori_id' => 'required|integer',
-            'nama_produk' => 'required|max_length[100]|is_unique[produk.nama_produk]', // Cek nama produk unik
-            'harga'       => 'required', // Diperiksa setelah parsing
-            'stok'        => 'required|integer|greater_than_equal_to[0]'
-        ];
-
-        // 2. Lakukan Validasi Input
-        if (!$this->validate($rules)) {
-            return redirect()->to('/produk/tambah')
-                ->withInput()
-                ->with('validation_errors', $this->validator->getErrors());
-        }
-
-        // --- KODE PARSING HARGA ---
-        $harga_input = $this->request->getPost('harga');
-        $harga_bersih = str_replace(['.', ','], '', $harga_input);
-
-        if (!is_numeric($harga_bersih)) {
-            session()->setFlashdata('pesan', '❌ GAGAL! Harga harus berupa angka valid setelah pembersihan.');
-            return redirect()->to('/produk/tambah')->withInput();
-        }
-        // --- AKHIR KODE PARSING ---
-
-        // 3. Simpan Data ke Database (TEST UTAMA)
-        try {
-            $this->produkModel->save([
-                'kategori_id' => $this->request->getPost('kategori_id'),
-                'nama_produk' => $this->request->getPost('nama_produk'),
-                'harga'       => $harga_bersih, // Gunakan harga yang sudah bersih
-                'stok'        => $this->request->getPost('stok'),
-                'deskripsi'   => $this->request->getPost('deskripsi')
-            ]);
-
-            session()->setFlashdata('pesan', 'Produk **' . $this->request->getPost('nama_produk') . '** berhasil ditambahkan ke database.');
-        } catch (\Exception $e) {
-            session()->setFlashdata('pesan', 'GAGAL! Error Database: ' . $e->getMessage());
-        }
-
-        return redirect()->to('/produk');
-    }
-
-    // C. Tampilkan Daftar Produk (READ)
     public function index()
     {
         $data = [
-            'title'  => 'Hasil Pengujian Produk',
-            'produk' => $this->produkModel->findAll()
+            'title'      => 'Data Produk',
+            'validation' => \Config\Services::validation(),
+            'produk'     => $this->produkModel->getProdukWithKategori(),
+            'kategori'   => $this->kategoriModel->findAll(),
+            'satuan'     => $this->satuanModel->findAll()
         ];
         return view('produk/index', $data);
     }
 
-    // <-- MULAI SISIPAN EDIT/UPDATE DI SINI -->
-
-    // D. Tampilkan Form Edit Produk (UPDATE - VIEW LOAD)
-    public function edit($produk_id)
+    // GENERATE KODE (LOGIKA GAP FILLING / MENGISI CELAH KOSONG)
+    private function generateKode($jenis)
     {
-        // Ambil data produk berdasarkan ID
-        $data = [
-            'title' => 'Edit Produk',
-            'validation' => \Config\Services::validation(),
-            'produk' => $this->produkModel->find($produk_id) // Ambil data
-        ];
+        $prefix = 'PROT';
+        if ($jenis == 'Frozen') $prefix = 'PRFR';
+        elseif ($jenis == 'Goreng') $prefix = 'PRGR';
+        elseif ($jenis == 'Kukus') $prefix = 'PRKS';
+        elseif ($jenis == 'Saos') $prefix = 'PRSS';
+        elseif ($jenis == 'Lainnya') $prefix = 'PROT';
 
-        if (empty($data['produk'])) {
-            // Jika data tidak ditemukan, lemparkan error 404
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Produk dengan ID ' . $produk_id . ' tidak ditemukan.');
+        // 1. Ambil semua kode produk yang prefix-nya sama
+        $semuaProduk = $this->produkModel
+            ->like('kode_produk', $prefix, 'after')
+            ->select('kode_produk')
+            ->orderBy('kode_produk', 'ASC')
+            ->findAll();
+
+        // 2. Ekstrak nomor urut yang sudah ada ke dalam array
+        $nomorAda = [];
+        foreach ($semuaProduk as $p) {
+            // Ambil angka dibelakang prefix (misal PRFR001 -> ambil 1)
+            $nomorAda[] = intval(substr($p['kode_produk'], 4));
         }
 
-        // Memuat View: app/Views/produk/edit.php
-        return view('produk/edit', $data);
+        // 3. Cari nomor terkecil yang kosong (mulai dari 1)
+        $nomorBaru = 1;
+        while (in_array($nomorBaru, $nomorAda)) {
+            $nomorBaru++;
+        }
+
+        // 4. Format menjadi 3 digit (001, 002, dst)
+        return $prefix . sprintf('%03d', $nomorBaru);
     }
 
-    // E. Proses Update Data Produk (UPDATE - ACTION)
-    public function update($produk_id)
+    public function save()
     {
-        // 1. Tentukan Aturan Validasi (Hanya cek UNIQUE jika nama produk berubah)
-        $produkLama = $this->produkModel->find($produk_id);
-        if ($produkLama['nama_produk'] == $this->request->getPost('nama_produk')) {
-            $rule_nama = 'required|max_length[100]'; // Nama tidak berubah, tidak perlu cek unique
-        } else {
-            $rule_nama = 'required|max_length[100]|is_unique[produk.nama_produk]'; // Nama berubah, wajib cek unique
-        }
+        // 1. VALIDASI DINAMIS (STOK)
+        $sistem = $this->request->getPost('sistem');
+        $ruleStok = ($sistem == 'Ready') ? 'required|integer' : 'permit_empty'; // Kalau PO, stok tidak wajib
 
         $rules = [
-            'kategori_id' => 'required|integer',
-            'nama_produk' => $rule_nama,
-            'harga'       => 'required', // Tetap required untuk parsing
-            'stok'        => 'required|integer|greater_than_equal_to[0]'
+            'nama_produk'   => 'required|max_length[100]',
+            'kategori_id'   => 'required',
+            'jenis'         => 'required',
+            'harga'         => 'required',
+            'hpp_per_unit'  => 'required',
+            'stok'          => $ruleStok,
+            'isi_per_pack'  => 'required|integer',
+            'satuan_produk' => 'required',
+            'foto_produk'   => 'max_size[foto_produk,2048]|is_image[foto_produk]|mime_in[foto_produk,image/jpg,image/jpeg,image/png]'
         ];
 
         if (!$this->validate($rules)) {
-            return redirect()->to('/produk/edit/' . $produk_id)
-                ->withInput()
-                ->with('validation_errors', $this->validator->getErrors());
+            return redirect()->to('/produk')->withInput()->with('validation_errors', $this->validator->getErrors());
         }
 
-        // Parsing Harga (seperti di method save())
-        $harga_input = $this->request->getPost('harga');
-        $harga_bersih = str_replace(['.', ','], '', $harga_input);
-
-        if (!is_numeric($harga_bersih)) {
-            session()->setFlashdata('pesan', '❌ GAGAL! Harga harus berupa angka valid setelah pembersihan.');
-            return redirect()->to('/produk/edit/' . $produk_id)->withInput();
+        // 2. CEK DUPLIKAT
+        $cek = $this->produkModel->where('nama_produk', $this->request->getPost('nama_produk'))
+            ->where('kategori_id', $this->request->getPost('kategori_id'))
+            ->where('jenis', $this->request->getPost('jenis'))
+            ->first();
+        if ($cek) {
+            session()->setFlashdata('validation_errors', ["Produk tersebut sudah ada!"]);
+            return redirect()->to('/produk')->withInput();
         }
 
-        // 2. Simpan Data (UPDATE)
-        try {
-            $this->produkModel->update($produk_id, [
-                'kategori_id' => $this->request->getPost('kategori_id'),
-                'nama_produk' => $this->request->getPost('nama_produk'),
-                'harga'       => $harga_bersih, // Gunakan harga yang sudah bersih
-                'stok'        => $this->request->getPost('stok'),
-                'deskripsi'   => $this->request->getPost('deskripsi')
-            ]);
+        // 3. PROSES
+        $fileFoto = $this->request->getFile('foto_produk');
+        $namaFoto = ($fileFoto->getError() == 4) ? 'default.png' : $fileFoto->getRandomName();
+        if ($namaFoto != 'default.png') $fileFoto->move('img/produk', $namaFoto);
 
-            session()->setFlashdata('pesan', '✅ Produk **' . $this->request->getPost('nama_produk') . '** berhasil diubah.');
-        } catch (\Exception $e) {
-            session()->setFlashdata('pesan', '❌ GAGAL! Error Database: ' . $e->getMessage());
-        }
+        $harga_bersih = str_replace(['Rp', '.', ','], '', $this->request->getPost('harga'));
+        $hpp_bersih   = str_replace(['Rp', '.', ','], '', $this->request->getPost('hpp_per_unit'));
 
+        // Generate kode dengan mengisi nomor yang kosong
+        $kodeOtomatis = $this->generateKode($this->request->getPost('jenis'));
+
+        // Jika PO dan stok kosong, set 0
+        $stokInput = $this->request->getPost('stok');
+        $stokFinal = ($stokInput === '' || $stokInput === null) ? 0 : $stokInput;
+
+        $this->produkModel->save([
+            'kode_produk'   => $kodeOtomatis,
+            'kategori_id'   => $this->request->getPost('kategori_id'),
+            'nama_produk'   => $this->request->getPost('nama_produk'),
+            'jenis'         => $this->request->getPost('jenis'),
+            'harga'         => $harga_bersih,
+            'hpp_per_unit'  => $hpp_bersih,
+            'stok'          => $stokFinal,
+            'isi_per_pack'  => $this->request->getPost('isi_per_pack'),
+            'status'        => $this->request->getPost('status'),
+            'sistem'        => $this->request->getPost('sistem'),
+            'catatan'       => $this->request->getPost('catatan'),
+            'deskripsi'     => $this->request->getPost('deskripsi'),
+            'foto_produk'   => $namaFoto,
+            'satuan_produk' => $this->request->getPost('satuan_produk')
+        ]);
+
+        session()->setFlashdata('success', "Produk berhasil ditambahkan.");
         return redirect()->to('/produk');
     }
 
-    // F. Proses Hapus Data Produk (DELETE - ACTION)
-    public function delete($produk_id)
+    public function update($id)
     {
-        $produk = $this->produkModel->find($produk_id);
+        $produkLama = $this->produkModel->find($id);
+        if (!$produkLama) return redirect()->to('/produk');
 
-        if ($produk) {
-            $this->produkModel->delete($produk_id);
-            session()->setFlashdata('pesan', '✅ Produk **' . $produk['nama_produk'] . '** berhasil dihapus.');
+        // 1. VALIDASI DINAMIS
+        $sistem = $this->request->getPost('sistem');
+        $ruleStok = ($sistem == 'Ready') ? 'required|integer' : 'permit_empty';
+
+        if (!$this->validate([
+            'nama_produk'   => 'required',
+            'kategori_id'   => 'required',
+            'jenis'         => 'required',
+            'stok'          => $ruleStok,
+        ])) {
+            return redirect()->to('/produk')->withInput()->with('validation_errors', $this->validator->getErrors());
+        }
+
+        // 2. LOGIKA FOTO
+        $fileFoto = $this->request->getFile('foto_produk');
+        if ($fileFoto->getError() == 4) {
+            $namaFotoBaru = $produkLama['foto_produk'];
         } else {
-            session()->setFlashdata('pesan', '❌ GAGAL! Produk tidak ditemukan.');
+            $namaFotoBaru = $fileFoto->getRandomName();
+            $fileFoto->move('img/produk', $namaFotoBaru);
+            if ($produkLama['foto_produk'] != 'default.png' && file_exists('img/produk/' . $produkLama['foto_produk'])) {
+                unlink('img/produk/' . $produkLama['foto_produk']);
+            }
+        }
+
+        // 3. REGENERATE KODE JIKA JENIS BERUBAH
+        $jenisBaru = $this->request->getPost('jenis');
+        $kodeFinal = ($jenisBaru != $produkLama['jenis']) ? $this->generateKode($jenisBaru) : $produkLama['kode_produk'];
+
+        $harga_bersih = str_replace(['Rp', '.', ','], '', $this->request->getPost('harga'));
+        $hpp_bersih   = str_replace(['Rp', '.', ','], '', $this->request->getPost('hpp_per_unit'));
+
+        $stokInput = $this->request->getPost('stok');
+        $stokFinal = ($stokInput === '' || $stokInput === null) ? 0 : $stokInput;
+
+        $this->produkModel->update($id, [
+            'kode_produk'   => $kodeFinal,
+            'kategori_id'   => $this->request->getPost('kategori_id'),
+            'nama_produk'   => $this->request->getPost('nama_produk'),
+            'jenis'         => $jenisBaru,
+            'harga'         => $harga_bersih,
+            'hpp_per_unit'  => $hpp_bersih,
+            'stok'          => $stokFinal,
+            'isi_per_pack'  => $this->request->getPost('isi_per_pack'),
+            'status'        => $this->request->getPost('status'),
+            'sistem'        => $this->request->getPost('sistem'),
+            'catatan'       => $this->request->getPost('catatan'),
+            'deskripsi'     => $this->request->getPost('deskripsi'),
+            'foto_produk'   => $namaFotoBaru,
+            'satuan_produk' => $this->request->getPost('satuan_produk')
+        ]);
+
+        session()->setFlashdata('success', 'Data produk berhasil diperbarui.');
+        return redirect()->to('/produk');
+    }
+
+    public function delete($id)
+    {
+        $produk = $this->produkModel->find($id);
+        if ($produk) {
+            // 1. Hapus Foto Fisik
+            if ($produk['foto_produk'] != 'default.png' && file_exists('img/produk/' . $produk['foto_produk'])) {
+                unlink('img/produk/' . $produk['foto_produk']);
+            }
+
+            // 2. HAPUS DATA DARI DATABASE (PERBAIKAN UTAMA DI SINI)
+            $this->produkModel->delete($id);
+
+            session()->setFlashdata('success', 'Data berhasil dihapus secara permanen.');
+        } else {
+            session()->setFlashdata('error', 'Data tidak ditemukan.');
         }
 
         return redirect()->to('/produk');
     }
-
-    // <-- AKHIR SISIPAN EDIT/UPDATE DI SINI -->
 }

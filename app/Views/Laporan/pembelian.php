@@ -6,7 +6,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Laporan Data Pembelian dan Pemasok</title>
     <style>
-        /* CSS untuk tampilan di layar (CSS SAMA DENGAN SEBELUMNYA) */
         body {
             font-family: 'Arial', sans-serif;
             margin: 0;
@@ -79,13 +78,10 @@
             text-align: right;
         }
 
-        /* Style untuk penempatan tombol */
         .button-group {
             display: flex;
             justify-content: flex-end;
-            /* Posisikan tombol ke kanan */
             gap: 10px;
-            /* Jarak antar tombol */
             margin-bottom: 20px;
         }
 
@@ -119,7 +115,6 @@
             background-color: #7f8c8d;
         }
 
-        /* CSS untuk mode cetak (print) */
         @media print {
             body {
                 background-color: #fff;
@@ -138,7 +133,6 @@
 
             .button-group {
                 display: none;
-                /* Sembunyikan tombol saat dicetak */
             }
 
             h2 {
@@ -173,9 +167,7 @@
 <body>
 
     <div class="container">
-        <!-- Grup Tombol Kembalil dan Cetak -->
         <div class="button-group">
-            <!-- TOMBOL KEMBALI -->
             <button class="action-button back-button" onclick="history.back()">
                 &larr; Kembali
             </button>
@@ -190,7 +182,6 @@
             <p>Dicetak pada: <?php echo date('d F Y H:i:s'); ?></p>
         </div>
 
-        <!-- Bagian Data Pemasok -->
         <h2>Laporan Data Pemasok</h2>
         <table>
             <thead>
@@ -215,7 +206,7 @@
                             <td><?php echo $row['kode_pemasok'] ?? 'N/A'; ?></td>
                             <td><?php echo $row['nama_pemasok'] ?? 'N/A'; ?></td>
                             <td><?php echo $row['kontak_person'] ?? 'N/A'; ?></td>
-                            <td><?php echo $row['no_telepon'] ?? 'N/A'; ?></td>
+                            <td><?php echo $row['no_telp'] ?? 'N/A'; ?></td>s
                             <td class="text-right">Rp <?php echo number_format($row['total_pembelian'] ?? 0, 0, ',', '.'); ?></td>
                             <td><?php echo $row['status_utang'] ?? 'N/A'; ?></td>
                         </tr>
@@ -230,7 +221,6 @@
             </tbody>
         </table>
 
-        <!-- Bagian Data Pembelian -->
         <h2>Laporan Data Pembelian</h2>
         <table>
             <thead>
@@ -269,47 +259,6 @@
                 <?php endif; ?>
             </tbody>
         </table>
-
-        <!-- BAGIAN LAPORAN DATA BAHAN BAKU -->
-        <h2>Laporan Data Bahan Baku</h2>
-        <table>
-            <thead>
-                <tr>
-                    <th>No</th>
-                    <th>Nama Bahan Baku</th>
-                    <th>Kategori</th>
-                    <th>Satuan Umum</th>
-                    <th class="text-right">Harga Satuan</th>
-                </tr>
-            </thead>
-            <tbody>
-                <?php
-                $no_bb = 1;
-                if (!empty($bahan_baku)):
-                    foreach ($bahan_baku as $bb):
-                ?>
-                        <tr>
-                            <td><?php echo $no_bb++; ?></td>
-                            <!-- PERHATIKAN BARIS INI: Gunakan nama field yang benar di database Anda -->
-                            <td><?php echo $bb['nama_bahan_baku'] ?? $bb['nama'] ?? 'N/A'; ?></td>
-                            <td><?php echo $bb['kategori'] ?? 'N/A'; ?></td>
-                            <td><?php echo $bb['satuan_umum'] ?? $bb['satuan'] ?? 'N/A'; ?></td>
-                            <!-- PERHATIKAN BARIS INI: Nama field harga mungkin berbeda -->
-                            <td class="text-right">
-                                Rp <?php echo number_format($bb['harga'] ?? $bb['harga_satuan'] ?? 0, 0, ',', '.'); ?>
-                            </td>
-                        </tr>
-                    <?php
-                    endforeach;
-                else:
-                    ?>
-                    <tr>
-                        <td colspan="5" style="text-align: center;">Tidak ada data bahan baku yang tersedia.</td>
-                    </tr>
-                <?php endif; ?>
-            </tbody>
-        </table>
-        <!-- AKHIR BAGIAN BAHAN BAKU -->
 
     </div>
 

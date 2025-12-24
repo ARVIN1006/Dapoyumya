@@ -1,83 +1,160 @@
-<?php
+    <?php
 
-use CodeIgniter\Router\RouteCollection;
+    use CodeIgniter\Router\RouteCollection;
 
-/**
- * @var RouteCollection $routes
- */
+    /**
+     * @var RouteCollection $routes
+     */
 
-// === RUTE PUBLIK (Bisa diakses tanpa login) ===
-$routes->get('/', 'Home::index');
-$routes->get('login', 'Home::login');
-$routes->post('user/account', 'User::account'); // Rute untuk proses login & register
-$routes->get('/register', 'Home::register');
-$routes->get('logout', 'User::logout'); // Rute untuk logout
+    // === RUTE PUBLIK (Bisa diakses tanpa login) ===
+    $routes->get('/', 'Home::index');
+    $routes->get('login', 'Home::login');
+    $routes->post('user/account', 'User::account');
+    $routes->get('/register', 'Home::register');
+    $routes->get('logout', 'User::logout');
 
-// =======================================================
-// === RUTE INTERNAL (HARUS LOGIN - Filter 'auth') ===
-// =======================================================
-// Semua rute di dalam grup ini akan dilindungi oleh AuthFilter
-$routes->group('', ['filter' => 'auth'], static function ($routes) {
+    // =======================================================
+    // === RUTE INTERNAL (HARUS LOGIN - Filter 'auth') ===
+    // =======================================================
+    $routes->group('', ['filter' => 'auth'], static function ($routes) {
 
-    // Dashboard (Bisa diakses Owner & Admin)
-    $routes->get('dashboard', 'Dashboard::index');
+        $routes->get('search', 'Search::query');
+        $routes->post('search', 'Search::query');
 
-    // // --- Rute untuk Modul Produk coba diawal progress pemweb---
-    // ... (Komentar Anda dipertahankan) ...
+        // === GRUP PROFILE ===
+        $routes->group('profile', static function ($routes) {
+            $routes->get('/', 'Profile::index');
+            $routes->post('updateProfile', 'Profile::updateProfile');
+            $routes->post('updateContact', 'Profile::updateContact');
 
-    // === GRUP 1: MASTER DATA (Bisa diakses Owner & Admin) ===
-    $routes->get('produk', 'Produk::index');
+            $routes->get('payment', 'Profile::payment');
+            $routes->post('payment/save', 'Profile::savePayment');
+            $routes->get('payment/delete/(:num)', 'Profile::deletePayment/$1');
 
-    $routes->group('pemasok', static function ($routes) {
-        $routes->get('/', 'Pemasok::index');                 // Menampilkan semua
-        $routes->post('save', 'Pemasok::save');              // Menyimpan data baru
-        $routes->get('edit/(:num)', 'Pemasok::edit/$1');     // Menampilkan form edit
-        $routes->post('update/(:num)', 'Pemasok::update/$1'); // Memproses update
-        $routes->get('delete/(:num)', 'Pemasok::delete/$1');   // Menghapus data
+            $routes->get('address', 'Profile::address');
+            $routes->post('address/save', 'Profile::saveAddress');
+            $routes->get('address/delete/(:num)', 'Profile::deleteAddress/$1');
+
+            $routes->get('security', 'Profile::security');
+            $routes->post('security/update_password', 'Profile::updatePassword');
+        });
+
+        // Dashboard
+        $routes->get('dashboard', 'Dashboard::index');
+
+        // === GRUP 1: MASTER DATA ===
+        $routes->group('produk', static function ($routes) {
+            $routes->get('/', 'Produk::index');
+            $routes->get('tambah', 'Produk::tambah');
+            $routes->post('save', 'Produk::save');
+            $routes->get('edit/(:num)', 'Produk::edit/$1');
+            $routes->put('update/(:num)', 'Produk::update/$1');
+            $routes->delete('delete/(:num)', 'Produk::delete/$1');
+        });
+
+        $routes->group('pemasok', static function ($routes) {
+            $routes->get('/', 'Pemasok::index');
+            $routes->post('save', 'Pemasok::save');
+            $routes->get('edit/(:num)', 'Pemasok::edit/$1');
+            $routes->post('update/(:num)', 'Pemasok::update/$1');
+            $routes->get('delete/(:num)', 'Pemasok::delete/$1');
+        });
+
+        $routes->group('pelanggan', static function ($routes) {
+            $routes->get('/', 'Pelanggan::index');
+            $routes->post('save', 'Pelanggan::save');
+            $routes->post('update/(:num)', 'Pelanggan::update/$1');
+            $routes->get('delete/(:num)', 'Pelanggan::delete/$1');
+        });
+
+        $routes->group('pegawai', static function ($routes) {
+            $routes->get('/', 'Pegawai::index');
+            $routes->post('save', 'Pegawai::save');
+            $routes->get('edit/(:num)', 'Pegawai::edit/$1');
+            $routes->post('update/(:num)', 'Pegawai::update/$1');
+            $routes->get('delete/(:num)', 'Pegawai::delete/$1');
+            $routes->post('saveGaji', 'Pegawai::saveGaji');
+        });
+
+
+        $routes->group('aset', static function ($routes) {
+            $routes->get('/', 'Aset::index');
+            $routes->post('save', 'Aset::save');
+            $routes->post('update/(:num)', 'Aset::save/$1');
+            $routes->get('delete/(:num)', 'Aset::delete/$1');
+        });
+
+        $routes->get('akun', 'DataAkun::index');
+        $routes->get('akun/create', 'DataAkun::create');
+        $routes->post('akun/save', 'DataAkun::save');
+        $routes->get('akun/edit/(:num)', 'DataAkun::edit/$1');
+        $routes->put('akun/update/(:num)', 'DataAkun::update/$1');
+        $routes->delete('akun/delete/(:num)', 'DataAkun::delete/$1');
+
+        // === GRUP 2: TRANSAKSI ===
+        $routes->group('penjualan', static function ($routes) {
+            $routes->get('/', 'Penjualan::index');
+            $routes->get('tambah', 'Penjualan::index');
+            $routes->post('save', 'Penjualan::save');
+            $routes->get('detail/(:num)', 'Penjualan::detail/$1');
+
+            // AJAX Edit & Delete
+            $routes->get('getDetailJson/(:num)', 'Penjualan::getDetailJson/$1');
+            $routes->put('update/(:num)', 'Penjualan::update/$1');
+            $routes->get('delete/(:num)', 'Penjualan::delete/$1');
+        });
+
+        $routes->group('pembelian', static function ($routes) {
+            $routes->get('/', 'Pembelian::index');
+            $routes->post('save', 'Pembelian::save');
+
+            // --- ROUTE BARU UNTUK EDIT POPUP (AJAX) ---
+            $routes->get('getDetailJson/(:num)', 'Pembelian::getDetailJson/$1');
+            $routes->put('update/(:num)', 'Pembelian::update/$1');
+
+            $routes->get('delete/(:num)', 'Pembelian::delete/$1');
+            $routes->get('utang/(:num)', 'Pembelian::utang/$1');
+            $routes->get('detail/(:num)', 'Pembelian::detail/$1');
+        });
+
+        $routes->get('/modal', 'Modal::index');
+        $routes->post('/modal/save', 'Modal::save');
+
+        $routes->group('pengeluaran', static function ($routes) {
+            $routes->get('/', 'Pengeluaran::index');
+            $routes->post('save', 'Pengeluaran::save');
+            $routes->post('update/(:num)', 'Pengeluaran::update/$1');
+            $routes->get('delete/(:num)', 'Pengeluaran::delete/$1');
+        });
+
+        // === GRUP 3: LAPORAN ===
+        $routes->group('laporan', ['namespace' => 'App\Controllers', 'filter' => 'owner'], static function ($routes) {
+            $routes->get('labaRugi', 'Laporan::labaRugi');
+            $routes->get('posisiKeuangan', 'Laporan::posisiKeuangan');
+            $routes->get('utang', 'Laporan::utang');
+            $routes->get('penjualan', 'Laporan::penjualan');
+            $routes->get('pembelian', 'Laporan::index_pembelian');
+            $routes->get('jurnalUmum', 'Laporan::jurnalUmum');
+            $routes->get('bukuBesar', 'Laporan::bukuBesar');
+
+            // Cetak
+            $routes->get('cetak_pembelian', 'Laporan::cetak_pembelian');
+            $routes->get('cetakJurnalExcel', 'Laporan::cetakJurnalExcel');
+            $routes->get('cetakJurnalPdf', 'Laporan::cetakJurnalPdf');
+            $routes->get('cetakBukuBesarExcel', 'Laporan::cetakBukuBesarExcel');
+            $routes->get('cetakBukuBesarPdf', 'Laporan::cetakBukuBesarPdf');
+
+            $routes->get('cetakLabaRugiExcel', 'Laporan::cetakLabaRugiExcel');
+            $routes->get('cetakLabaRugiPdf', 'Laporan::cetakLabaRugiPdf');
+
+            $routes->get('cetakPosisiKeuanganExcel', 'Laporan::cetakPosisiKeuanganExcel');
+            $routes->get('cetakPosisiKeuanganPdf', 'Laporan::cetakPosisiKeuanganPdf');
+            $routes->get('cetakUtangExcel', 'Laporan::cetakUtangExcel');
+            $routes->get('cetakUtangPdf', 'Laporan::cetakUtangPdf');
+
+            $routes->get('penjualan', 'Laporan::penjualan');
+            $routes->get('getDetailPenjualanJson/(:num)', 'Laporan::getDetailPenjualanJson/$1'); // Rute untuk AJAX
+            $routes->get('cetakPenjualanExcel', 'Laporan::cetakPenjualanExcel');
+            $routes->get('cetakPenjualanPdf', 'Laporan::cetakPenjualanPdf');
+        });
     });
-
-    $routes->get('pelanggan', 'Pelanggan::index');
-    $routes->get('aset', 'Aset::index');
-
-    // === GRUP 2: TRANSAKSI (Bisa diakses Owner & Admin) ===
-    $routes->group('penjualan', static function ($routes) {
-        $routes->get('tambah', 'Penjualan::tambah');
-        // $routes->post('simpan', 'Penjualan::simpan'); 
-    });
-
-    $routes->group('pembelian', static function ($routes) {
-        $routes->get('/', 'Pembelian::index');
-        $routes->post('save', 'Pembelian::save');
-        $routes->get('edit/(:num)', 'Pembelian::edit/$1');
-        $routes->post('update/(:num)', 'Pembelian::update/$1');
-        $routes->get('delete/(:num)', 'Pembelian::delete/$1');
-    });
-    $routes->get('pembelian/utang/(:num)', 'Pembelian::utang/$1');
-    $routes->get('pembelian/detail/(:num)', 'Pembelian::detail/$1');
-
-    $routes->group('bahanbaku', static function ($routes) {
-        $routes->get('/', 'BahanBaku::index');
-        $routes->post('save', 'BahanBaku::save');
-        $routes->post('update/(:num)', 'BahanBaku::update/$1');
-        $routes->get('delete/(:num)', 'BahanBaku::delete/$1');
-    });
-
-    $routes->group('pengeluaran', static function ($routes) {
-        $routes->get('tambah', 'Pengeluaran::tambah');
-        // $routes->post('simpan', 'Pengeluaran::simpan'); 
-    });
-
-    // === GRUP 3: LAPORAN (HANYA OWNER - Filter 'owner') ===
-    // Grup ini memiliki filter 'auth' (dari grup luar) DAN 'owner'
-    $routes->group('laporan', ['namespace' => 'App\Controllers', 'filter' => 'owner'], static function ($routes) {
-        $routes->get('laba_rugi', 'Laporan::labaRugi');
-        $routes->get('posisi_keuangan', 'Laporan::posisiKeuangan');
-        $routes->get('piutang', 'Laporan::piutang');
-        $routes->get('utang', 'Laporan::utang');
-        $routes->get('penjualan', 'Laporan::penjualan');
-        $routes->get('pembelian', 'Laporan::pembelian');
-        // Catatan: Rute 'jurnal' dan 'bukuBesar' ada di sidebar Anda
-        // tapi tidak ada di file Routes.php Anda. 
-        // Anda mungkin perlu menambahkannya di sini jika diperlukan.
-    });
-}); // <-- Akhir dari grup filter 'auth'

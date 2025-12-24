@@ -7,19 +7,20 @@ use CodeIgniter\Model;
 class DetailPembelianModel extends Model
 {
     protected $table            = 'detail_pembelian';
-    protected $primaryKey       = 'detail_id';
+
+    // PERBAIKAN 1: Sesuaikan Primary Key dengan database (detail_pembelian_id)
+    protected $primaryKey       = 'detail_pembelian_id';
+
     protected $useAutoIncrement = true;
     protected $returnType       = 'array';
     protected $protectFields    = true;
 
-    // Daftar kolom di tabel 'detail_pembelian' yang boleh diisi
-    // Ini sudah sesuai dengan perbaikan database yang kita lakukan
     protected $allowedFields    = [
         'pembelian_id',
-        'bahan_id',         // Menghubungkan ke tabel 'bahan_baku'
-        'jumlah_pesan',     // Total yang dipesan
-        'jumlah_diterima',  // Total yang sudah diterima (untuk melacak barang kurang)
-        'harga_satuan',
+        'produk_id',        
+        'jumlah_pesan',
+        'jumlah_diterima',
+        'harga',
         'subtotal'
     ];
 }

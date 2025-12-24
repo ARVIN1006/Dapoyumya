@@ -13,10 +13,7 @@ class UserModel extends Model
     protected $primaryKey = 'id';
 
     // Mengizinkan field-field ini untuk diisi
-    protected $allowedFields = ['name', 'email', 'password', 'role'];
-
-    // --- PERUBAHAN DI SINI ---
-    // Matikan timestamp karena database sudah menanganinya
+    protected $allowedFields = ['name', 'email', 'password', 'role', 'foto_profil', 'phone'];
     protected $useTimestamps = false;
 
 

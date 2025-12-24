@@ -5,158 +5,110 @@ namespace App\Controllers;
 use App\Controllers\BaseController;
 use App\Models\PemasokModel;
 use App\Models\PembelianModel;
-use App\Models\DetailPembelianModel; // 1. TAMBAHKAN INI
+use App\Models\DetailPembelianModel;
 use Exception;
 
 class Pemasok extends BaseController
 {
     protected $pemasokModel;
     protected $pembelianModel;
-    protected $detailPembelianModel; // 2. TAMBAHKAN INI
+    protected $detailPembelianModel;
 
     public function __construct()
     {
-        // Penamaan model Anda sudah benar
         $this->pemasokModel   = new PemasokModel();
         $this->pembelianModel = new PembelianModel();
-        $this->detailPembelianModel = new DetailPembelianModel(); // 3. TAMBAHKAN INI
+        $this->detailPembelianModel = new DetailPembelianModel();
     }
 
-    // ================== INDEX (FUNGSI INI DIPERBARUI TOTAL) ==================
+    // ================== INDEX (PERBAIKAN: HITUNG TOTAL REAL-TIME) ==================
     public function index()
     {
-        // 1. Ambil semua data pemasok
         $pemasokList = $this->pemasokModel->findAll();
-
-        // 2. Buat Query Statistik Pembelian
-        // Query ini akan menghitung SEMUA yang kita butuhkan dari tabel pembelian dan detail
-        $purchaseStats = $this->pembelianModel
+        $stats = $this->pembelianModel
             ->select('
                 pembelian.pemasok_id, 
-                SUM(detail_pembelian.jumlah_pesan) as total_pesanan, 
-                SUM(detail_pembelian.jumlah_diterima) as total_diterima, 
-                COUNT(DISTINCT CASE WHEN pembelian.status_pembayaran = "Belum Lunas" THEN pembelian.pembelian_id ELSE NULL END) as total_belum_lunas
+                SUM(pembelian.total_harga) as real_total_pembelian,
+                SUM(pembelian.total_pesanan) as total_pesan,
+                SUM(pembelian.total_pesanan - pembelian.total_diterima) as total_kurang,
+                COUNT(CASE WHEN pembelian.status_pembayaran = "Belum Lunas" THEN 1 END) as utang_count
             ')
-            ->join('detail_pembelian', 'detail_pembelian.pembelian_id = pembelian.pembelian_id', 'left')
             ->groupBy('pembelian.pemasok_id')
             ->findAll();
 
-        // 3. Buat "Peta" Statistik agar mudah dicari
         $statsMap = [];
-        foreach ($purchaseStats as $stats) {
-            $statsMap[$stats['pemasok_id']] = $stats;
+        foreach ($stats as $s) {
+            $statsMap[$s['pemasok_id']] = $s;
         }
 
-        // 4. Gabungkan data
         $dataPemasokFinal = [];
-        foreach ($pemasokList as $pemasok) {
-            $pemasokId = $pemasok['pemasok_id'];
+        foreach ($pemasokList as $p) {
+            $id = $p['pemasok_id'];
+            $dataStat = $statsMap[$id] ?? null;
 
-            // Ambil data statistik untuk pemasok ini
-            $stats = $statsMap[$pemasokId] ?? null;
+            $p['total_pembelian']      = $dataStat ? $dataStat['real_total_pembelian'] : 0;
+            $p['total_barang_pesanan'] = $dataStat ? $dataStat['total_pesan'] : 0;
+            $p['barang_kurang']        = $dataStat ? $dataStat['total_kurang'] : 0;
+            $p['status_utang'] = ($dataStat && $dataStat['utang_count'] > 0) ? 'Belum Lunas' : 'Lunas';
 
-            // Hitung total pesanan (menggunakan data dari detail)
-            // Kolom 'total_barang' di tabel pemasok sudah tidak kita pakai lagi
-            $pemasok['total_barang_pesanan'] = $stats ? (int)$stats['total_pesanan'] : 0;
-
-            // Hitung barang kurang
-            $pemasok['barang_kurang'] = $stats ? (int)$stats['total_pesanan'] - (int)$stats['total_diterima'] : 0;
-
-            // Tentukan status utang (pembayaran)
-            $pemasok['status_utang'] = ($stats && $stats['total_belum_lunas'] > 0) ? 'Belum Lunas' : 'Lunas';
-
-            // 'total_pembelian' di tabel pemasok masih akurat karena di-update oleh Controller Pembelian
-
-            $dataPemasokFinal[] = $pemasok;
+            $dataPemasokFinal[] = $p;
         }
 
-        // 5. Kirim data ke view
+        $next_kode = $this->pemasokModel->getNextKode();
+
         $data = [
-            'title'   => 'Data Pemasok',
-            'pemasok' => $dataPemasokFinal, // Kirim data yg sudah digabung
+            'title'      => 'Data Pemasok',
+            'pemasok'    => $dataPemasokFinal,
+            'kode_baru'  => $next_kode,
             'validation' => session('validation')
         ];
 
         return view('pemasok/index', $data);
     }
 
-    // ================== SAVE (LOGIKA VALIDASI DIPERBARUI) ==================
+    public function utang($id)
+    {
+        $pemasok = $this->pemasokModel->find($id);
+        if (!$pemasok) {
+            return redirect()->to('/pemasok')->with('error', 'Data pemasok tidak ditemukan.');
+        }
+
+        // Ambil Transaksi yang Belum Lunas saja
+        $listUtang = $this->pembelianModel
+            ->where('pemasok_id', $id)
+            ->where('status_pembayaran', 'Belum Lunas')
+            ->orderBy('tanggal_pembelian', 'ASC')
+            ->findAll();
+
+        $data = [
+            'title'     => 'Detail Utang Pemasok',
+            'pemasok'   => $pemasok,
+            'pembelian' => $listUtang
+        ];
+
+        return view('pemasok/utang', $data);
+    }
+
     public function save()
     {
-        // Validasi data (sesuai form modal tambah)
         $rules = [
-            'kode_pemasok' => [
-                'rules' => 'required|is_unique[pemasok.kode_pemasok]',
-                'errors' => [
-                    'required' => 'Kode pemasok wajib diisi.',
-                    'is_unique' => 'Kode pemasok ini sudah ada.'
-                ]
-            ],
-            'nama_pemasok' => [
-                'rules' => 'required|is_unique[pemasok.nama_pemasok]',
-                'errors' => [
-                    'required' => 'Nama pemasok wajib diisi.',
-                    'is_unique' => 'Nama pemasok ini sudah ada.'
-                ]
-            ],
-            // ===== PERUBAHAN DI SINI: 'permit_empty' dihapus =====
-            'kontak_person' => [
-                'rules' => 'required|is_unique[pemasok.kontak_person]',
-                'errors' => [
-                    'required' => 'Kontak person wajib diisi.',
-                    'is_unique' => 'Kontak person ini sudah ada.'
-                ]
-            ],
-            'no_telp'      => [
-                'rules' => 'required|is_unique[pemasok.no_telp]',
-                'errors' => [
-                    'required' => 'No. Telepon wajib diisi.',
-                    'is_unique' => 'No. Telepon ini sudah ada.'
-                ]
-            ],
-            // ===== PERUBAHAN DI SINI: 'permit_empty' dihapus =====
-            'email' => [
-                'rules' => 'required|valid_email|is_unique[pemasok.email]',
-                'errors' => [
-                    'required' => 'Email wajib diisi.',
-                    'is_unique' => 'Email ini sudah ada.',
-                    'valid_email' => 'Format email tidak valid.'
-                ]
-            ],
+            'kode_pemasok' => 'required|is_unique[pemasok.kode_pemasok]',
+            'nama_pemasok' => 'required|is_unique[pemasok.nama_pemasok]',
+            'kontak_person' => 'required',
+            'no_telp'      => 'required',
+            'email'        => 'required|valid_email',
             'alamat'       => 'required',
             'kategori'     => 'required',
             'status'       => 'required'
         ];
 
         if (!$this->validate($rules)) {
-            // --- PERBAIKAN LOGIKA FLASH MESSAGE ---
-            $errors = $this->validator->getErrors();
-            $hasUniqueError = false;
-            $uniqueErrorMessages = [];
-
-            // Cek apakah ada error "is_unique"
-            foreach ($errors as $field => $message) {
-                if (strpos($message, 'sudah ada') !== false) {
-                    $hasUniqueError = true;
-                    $uniqueErrorMessages[] = $message; // Kumpulkan pesan error unik
-                }
-            }
-
-            if ($hasUniqueError) {
-                // Jika ada error "data sudah ada", tampilkan di flash message
-                session()->setFlashdata('error', 'Data gagal disimpan. ' . implode(' ', $uniqueErrorMessages));
-            }
-            // Jika errornya HANYA "wajib diisi", JANGAN tampilkan flash message
-            // Biarkan error muncul di form
-            // --- AKHIR PERBAIKAN ---
-
-            return redirect()->back()->withInput();
+            return redirect()->back()->withInput()->with('error', 'Gagal menyimpan. Pastikan Kode/Nama belum dipakai.');
         }
 
         try {
-            // Ambil data HANYA yang relevan dengan Pemasok
-            $data = [
-                'kode_pemasok'    => $this->request->getPost('kode_pemasok'),
+            $this->pemasokModel->save([
+                'kode_pemasok'  => $this->request->getPost('kode_pemasok'),
                 'nama_pemasok'  => $this->request->getPost('nama_pemasok'),
                 'kontak_person' => $this->request->getPost('kontak_person'),
                 'no_telp'       => $this->request->getPost('no_telp'),
@@ -165,113 +117,47 @@ class Pemasok extends BaseController
                 'kategori'      => $this->request->getPost('kategori'),
                 'status'        => $this->request->getPost('status'),
                 'catatan'       => $this->request->getPost('catatan'),
-                // 'total_barang' dan 'total_pembelian' di-handle oleh Controller Pembelian
-            ];
-
-            // Simpan ke Pemasok Model
-            $this->pemasokModel->insert($data);
+            ]);
             return redirect()->to('/pemasok')->with('success', 'Data pemasok berhasil disimpan.');
         } catch (Exception $e) {
-            session()->setFlashdata('error', 'Terjadi kesalahan: ' . $e->getMessage());
-            return redirect()->back()->withInput();
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
     }
 
-    // ================== EDIT (Sudah Benar) ==================
     public function edit($id)
     {
         $data = [
             'title'   => 'Edit Pemasok',
             'pemasok' => $this->pemasokModel->find($id),
-            'validation' => session('validation') // Kirim validasi ke view jika ada
+            'validation' => session('validation')
         ];
 
         if (empty($data['pemasok'])) {
             return redirect()->to('/pemasok')->with('error', 'Data pemasok tidak ditemukan.');
         }
 
-        // Mengarahkan ke view 'pemasok/edit'
         return view('pemasok/edit', $data);
     }
 
-
-    // ================== UPDATE (LOGIKA VALIDASI DIPERBARUI) ==================
     public function update($id)
     {
-        // Validasi data (kode pemasok boleh sama dengan yg lama)
+        // Validasi "is_unique" KECUALI data milik sendiri (ignore ID)
         $rules = [
-            'kode_pemasok' => [
-                'rules' => "required|is_unique[pemasok.kode_pemasok,pemasok_id,$id]",
-                'errors' => [
-                    'required' => 'Kode pemasok wajib diisi.',
-                    'is_unique' => 'Kode pemasok ini sudah ada.'
-                ]
-            ],
-            'nama_pemasok' => [
-                'rules' => "required|is_unique[pemasok.nama_pemasok,pemasok_id,$id]",
-                'errors' => [
-                    'required' => 'Nama pemasok wajib diisi.',
-                    'is_unique' => 'Nama pemasok ini sudah ada.'
-                ]
-            ],
-            // ===== PERUBAHAN DI SINI: 'permit_empty' dihapus =====
-            'kontak_person' => [
-                'rules' => "required|is_unique[pemasok.kontak_person,pemasok_id,$id]",
-                'errors' => [
-                    'required' => 'Kontak person wajib diisi.',
-                    'is_unique' => 'Kontak person ini sudah ada.'
-                ]
-            ],
-            'no_telp'      => [
-                'rules' => "required|is_unique[pemasok.no_telp,pemasok_id,$id]",
-                'errors' => [
-                    'required' => 'No. Telepon wajib diisi.',
-                    'is_unique' => 'No. Telepon ini sudah ada.'
-                ]
-            ],
-            // ===== PERUBAHAN DI SINI: 'permit_empty' dihapus =====
-            'email' => [
-                'rules' => "required|valid_email|is_unique[pemasok.email,pemasok_id,$id]",
-                'errors' => [
-                    'required' => 'Email wajib diisi.',
-                    'is_unique' => 'Email ini sudah ada.',
-                    'valid_email' => 'Format email tidak valid.'
-                ]
-            ],
-            'alamat'       => 'required',
-            'kategori'     => 'required',
-            'status'       => 'required'
+            'nama_pemasok' => "required|is_unique[pemasok.nama_pemasok,pemasok_id,$id]",
+            'kode_pemasok' => "required|is_unique[pemasok.kode_pemasok,pemasok_id,$id]",
+            'email'        => "required|valid_email",
+            'no_telp'      => "required",
+            'alamat'       => 'required'
         ];
 
         if (!$this->validate($rules)) {
-            // --- PERBAIKAN LOGIKA FLASH MESSAGE ---
             $errors = $this->validator->getErrors();
-            $hasUniqueError = false;
-            $uniqueErrorMessages = [];
-
-            // Cek apakah ada error "is_unique"
-            foreach ($errors as $field => $message) {
-                if (strpos($message, 'sudah ada') !== false) {
-                    $hasUniqueError = true;
-                    $uniqueErrorMessages[] = $message; // Kumpulkan pesan error unik
-                }
-            }
-
-            if ($hasUniqueError) {
-                // Jika ada error "data sudah ada", tampilkan di flash message
-                session()->setFlashdata('error', 'Data gagal diperbarui. ' . implode(' ', $uniqueErrorMessages));
-            }
-            // Jika errornya HANYA "wajib diisi", JANGAN tampilkan flash message
-            // Biarkan error muncul di form
-            // --- AKHIR PERBAIKAN ---
-
-            return redirect()->back()->withInput();
+            $msg = implode(', ', $errors);
+            return redirect()->back()->withInput()->with('error', 'Gagal Update: ' . $msg);
         }
 
         try {
-            // Ambil data HANYA yang relevan dengan Pemasok
             $data = [
-                'kode_pemasok'    => $this->request->getPost('kode_pemasok'),
                 'nama_pemasok'  => $this->request->getPost('nama_pemasok'),
                 'kontak_person' => $this->request->getPost('kontak_person'),
                 'no_telp'       => $this->request->getPost('no_telp'),
@@ -282,31 +168,22 @@ class Pemasok extends BaseController
                 'catatan'       => $this->request->getPost('catatan'),
             ];
 
-            // Update ke Pemasok Model
             $this->pemasokModel->update($id, $data);
-            return redirect()->to('/pemasok')->with('success', 'Data pemasok berhasil diperbarui.');
+            return redirect()->to('/pemasok')->with('success', 'Data berhasil diperbarui.');
         } catch (Exception $e) {
-            session()->setFlashdata('error', 'Terjadi kesalahan: ' . $e->getMessage());
-            return redirect()->back()->withInput();
+            return redirect()->back()->withInput()->with('error', 'Terjadi kesalahan: ' . $e->getMessage());
         }
     }
 
-    // ================== DELETE (Sudah Aman) ==================
     public function delete($id)
     {
-        try {
-            // Cek apakah pemasok punya riwayat pembelian
-            $pembelian = $this->pembelianModel->where('pemasok_id', $id)->first();
-
-            if ($pembelian) {
-                return redirect()->to('/pemasok')->with('error', 'Gagal menghapus! Pemasok ini memiliki riwayat pembelian.');
-            }
-
-            // Jika tidak ada, hapus
-            $this->pemasokModel->delete($id);
-            return redirect()->to('/pemasok')->with('success', 'Data pemasok berhasil dihapus.');
-        } catch (Exception $e) {
-            return redirect()->to('/pemasok')->with('error', 'Terjadi kesalahan: ' . $e->getMessage());
+        // Cek riwayat transaksi agar data aman
+        $transaksi = $this->pembelianModel->where('pemasok_id', $id)->first();
+        if ($transaksi) {
+            return redirect()->to('/pemasok')->with('error', 'Gagal hapus! Pemasok ini memiliki riwayat transaksi pembelian.');
         }
+
+        $this->pemasokModel->delete($id);
+        return redirect()->to('/pemasok')->with('success', 'Data berhasil dihapus.');
     }
 }

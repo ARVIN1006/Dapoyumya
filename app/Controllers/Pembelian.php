@@ -4,267 +4,287 @@ namespace App\Controllers;
 
 use App\Controllers\BaseController;
 use App\Models\PembelianModel;
+use App\Models\DetailPembelianModel;
+use App\Models\ProdukModel;
 use App\Models\PemasokModel;
-use App\Models\BahanBakuModel;      // 1. TAMBAHKAN MODEL BARU
-use App\Models\DetailPembelianModel; // 2. TAMBAHKAN MODEL BARU
-use Exception;
+use App\Models\JurnalUmumModel;
 
 class Pembelian extends BaseController
 {
     protected $pembelianModel;
+    protected $detailModel;
+    protected $produkModel;
     protected $pemasokModel;
-    protected $bahanBakuModel;      // 3. DEFINISIKAN
-    protected $detailPembelianModel; // 4. DEFINISIKAN
+    protected $jurnalModel;
+    protected $db;
 
     public function __construct()
     {
-        $this->pembelianModel       = new PembelianModel();
-        $this->pemasokModel         = new PemasokModel();
-        $this->bahanBakuModel       = new BahanBakuModel();      // 5. INISIALISASI
-        $this->detailPembelianModel = new DetailPembelianModel(); // 6. INISIALISASI
+        $this->pembelianModel = new PembelianModel();
+        $this->detailModel    = new DetailPembelianModel();
+        $this->produkModel    = new ProdukModel();
+        $this->pemasokModel   = new PemasokModel();
+        $this->jurnalModel    = new JurnalUmumModel();
+        $this->db             = \Config\Database::connect();
+        helper(['form', 'url', 'number']);
     }
 
-    // ================== INDEX (FUNGSI INI DIPERBARUI) ==================
     public function index()
     {
-        // Query ini diperbarui untuk menghitung total kuantitas barang dari tabel detail
-        $pembelianData = $this->pembelianModel
-            ->select('
-                pembelian.*, 
-                pemasok.nama_pemasok,
-                SUM(detail_pembelian.jumlah_pesan) as total_pesanan,
-                SUM(detail_pembelian.jumlah_diterima) as total_diterima
-            ')
+        // 1. Ambil parameter sort & order dari URL
+        $sort  = $this->request->getGet('sort') ?? 'tanggal_pembelian';
+        $order = $this->request->getGet('order') ?? 'DESC';
+
+        // 2. Query data
+        $dataPembelian = $this->pembelianModel
+            ->select('pembelian.*, pemasok.nama_pemasok')
             ->join('pemasok', 'pemasok.pemasok_id = pembelian.pemasok_id', 'left')
-            ->join('detail_pembelian', 'detail_pembelian.pembelian_id = pembelian.pembelian_id', 'left')
-            ->groupBy('pembelian.pembelian_id') // Group berdasarkan ID pembelian
-            ->orderBy('pembelian.tanggal_pembelian', 'DESC') // Urutkan
+            ->orderBy($sort, $order)
             ->findAll();
 
+        // 3. Kirim data ke View
         $data = [
-            'title'      => 'Data Pembelian',
-            'pembelian'  => $pembelianData, // Kirim data yang sudah di-join
-            'pemasok'    => $this->pemasokModel->findAll(),
-            'bahan_baku' => $this->bahanBakuModel->findAll(), // <-- INI PERBAIKANNYA
+            'title'         => 'Data Pembelian Stok Barang',
+            'pembelian'     => $dataPembelian,
+            'produk'        => $this->produkModel->where('status', 'Aktif')->findAll(),
+            'pemasok'       => $this->pemasokModel->where('status', 'Aktif')->findAll(),
+            'kode_baru'     => $this->pembelianModel->generateKode(),
+            'current_order' => $order
         ];
 
         return view('pembelian/index', $data);
     }
 
-    // ================== DETAIL (FUNGSI BARU) ==================
-    // Halaman ini yang diminta oleh "Tombol Detail"
-    public function detail($pembelian_id)
+    public function save()
     {
-        $pembelian = $this->pembelianModel
-            ->select('pembelian.*, pemasok.nama_pemasok')
-            ->join('pemasok', 'pemasok.pemasok_id = pembelian.pemasok_id', 'left')
-            ->find($pembelian_id);
+        // 1. Ambil Data Input
+        $produk_id  = $this->request->getPost('produk_id');
 
-        if (!$pembelian) {
-            return redirect()->to('/pembelian')->with('error', 'Data pembelian tidak ditemukan.');
+        if (empty($produk_id)) {
+            return redirect()->back()->withInput()->with('error', 'Belum ada produk yang dipilih!');
         }
 
-        $detail_items = $this->detailPembelianModel
-            ->select('detail_pembelian.*, bahan_baku.nama_bahan, bahan_baku.satuan')
-            ->join('bahan_baku', 'bahan_baku.bahan_id = detail_pembelian.bahan_id', 'left')
-            ->where('pembelian_id', $pembelian_id)
+        // Reset index array agar aman saat looping
+        $produk_id  = array_values($produk_id);
+        $jumlah     = array_values($this->request->getPost('jumlah') ?? []);
+        // Ambil input 'harga' dari view 
+        $harga_beli = array_values($this->request->getPost('harga') ?? []);
+
+        $pemasokId       = $this->request->getPost('pemasok_id');
+        $tanggalBeli     = $this->request->getPost('tanggal_pembelian');
+        $metodeBayar     = $this->request->getPost('metode_pembayaran');
+        $statusBayar     = $this->request->getPost('status_bayar');
+        $catatan         = $this->request->getPost('catatan');
+
+        // 2. Hitung Grand Total
+        $grandTotal = 0;
+        $totalItem  = 0;
+
+        for ($i = 0; $i < count($produk_id); $i++) {
+            $h = (float)($harga_beli[$i] ?? 0);
+            $q = (int)($jumlah[$i] ?? 0);
+
+            $grandTotal += $h * $q;
+            $totalItem  += $q;
+        }
+
+        $kodePembelian = $this->pembelianModel->generateKode();
+
+        // 3. Mulai Transaksi Database
+        $this->db->transStart();
+
+        try {
+            // A. Simpan Header Pembelian
+            $this->pembelianModel->save([
+                'kode_pembelian'    => $kodePembelian,
+                'pemasok_id'        => !empty($pemasokId) ? (int)$pemasokId : null,
+                'tanggal_pembelian' => $tanggalBeli,
+                'total_harga'       => $grandTotal,
+                'total_pesanan'     => $totalItem,
+                'total_diterima'    => $totalItem,
+                'status_pembelian'  => $this->request->getPost('status_pembelian'),
+                'status_pembayaran' => $statusBayar,
+                'metode_pembayaran' => $metodeBayar,
+                'keterangan'        => $catatan
+            ]);
+
+            $pembelianID = $this->pembelianModel->getInsertID();
+            $id_transaksi_jurnal = 'BELI-' . $pembelianID;
+
+            // B. Simpan Detail & UPDATE STOK
+            for ($i = 0; $i < count($produk_id); $i++) {
+                $p_id  = (int)$produk_id[$i];
+                $qty   = (int)$jumlah[$i];
+                $harga = (float)$harga_beli[$i];
+                $subtotal = $qty * $harga;
+
+                // 1. Simpan Detail
+                $this->detailModel->save([
+                    'pembelian_id'    => $pembelianID,
+                    'produk_id'       => $p_id,
+                    'jumlah_pesan'    => $qty,
+                    'jumlah_diterima' => $qty,
+                    'harga'           => $harga,
+                    'subtotal'        => $subtotal
+                ]);
+
+                // 2. Tambah Stok Produk (Jika status Selesai)
+                if ($this->request->getPost('status_pembelian') == 'Selesai') {
+                    $produk = $this->produkModel->find($p_id);
+                    if ($produk) {
+                        $stokBaru = $produk['stok'] + $qty;
+                        $this->produkModel->update($p_id, ['stok' => $stokBaru]);
+                    }
+                }
+            }
+
+            // C. JURNAL PEMBELIAN
+            // Logic Akun Kredit
+            if ($statusBayar == 'Belum Lunas') {
+                $akunKredit = '21100'; // Utang Usaha
+                $ketKredit  = 'Utang Pembelian No. ' . $kodePembelian;
+            } else {
+                if ($metodeBayar == 'Kas') {
+                    $akunKredit = '11100'; // Kas
+                } else {
+                    $akunKredit = '11200'; // Bank / E-Wallet
+                }
+                $ketKredit = 'Bayar Tunai Pembelian No. ' . $kodePembelian;
+            }
+
+            // 1. Debit (Persediaan Bertambah)
+            $this->jurnalModel->save([
+                'id_transaksi' => $id_transaksi_jurnal,
+                'tanggal'      => $tanggalBeli,
+                'kode_akun'    => '11500', 
+                'debit'        => $grandTotal,
+                'kredit'       => 0,
+                'keterangan'   => 'Pembelian Stok: ' . $kodePembelian
+            ]);
+
+            // 2. Kredit (Kas/Bank/Utang)
+            $this->jurnalModel->save([
+                'id_transaksi' => $id_transaksi_jurnal,
+                'tanggal'      => $tanggalBeli,
+                'kode_akun'    => $akunKredit,
+                'debit'        => 0,
+                'kredit'       => $grandTotal,
+                'keterangan'   => $ketKredit
+            ]);
+
+            $this->db->transComplete();
+
+            if ($this->db->transStatus() === false) {
+                throw new \Exception("Gagal menyimpan transaksi pembelian.");
+            }
+
+            return redirect()->to('/pembelian')->with('success', 'Pembelian berhasil disimpan.');
+        } catch (\Exception $e) {
+            $this->db->transRollback();
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+    }
+
+    // --- FUNGSI TAMBAHAN UNTUK DETAIL & EDIT ---
+
+    public function detail($id)
+    {
+        $header = $this->pembelianModel
+            ->select('pembelian.*, pemasok.nama_pemasok, pemasok.alamat, pemasok.no_telp')
+            ->join('pemasok', 'pemasok.pemasok_id = pembelian.pemasok_id', 'left')
+            ->find($id);
+
+        if (!$header) {
+            return redirect()->to('/pembelian')->with('error', 'Data tidak ditemukan.');
+        }
+
+        $detail = $this->detailModel
+            ->select('detail_pembelian.*, produk.nama_produk, produk.kode_produk')
+            ->join('produk', 'produk.produk_id = detail_pembelian.produk_id')
+            ->where('pembelian_id', $id)
             ->findAll();
 
         $data = [
-            'title'     => 'Detail Pembelian ' . $pembelian['kode_pembelian'],
-            'pembelian' => $pembelian,
-            'detail_items' => $detail_items
+            'title'        => 'Detail Pembelian',
+            'pembelian'    => $header,
+            'detail_items' => $detail
         ];
 
         return view('pembelian/detail', $data);
     }
 
-
-    // ================== SAVE (DIROMBAK TOTAL) ==================
-    public function save()
+    public function getDetailJson($id)
     {
-        // --- 1. Validasi Data Induk ---
-        $rules = [
-            'tanggal_pembelian' => 'required',
-            'kode_pembelian'    => 'required|is_unique[pembelian.kode_pembelian]',
-            'pemasok_id'        => 'required|is_natural_no_zero',
-            'status_pembayaran' => 'required',
-            'status_pembelian'  => 'required',
-            // Validasi untuk item (minimal 1 item)
-            'bahan_id'          => 'required', // Memastikan minimal ada 1 bahan_id
-            'bahan_id.*'        => 'required',
-            'jumlah_pesan.*'    => 'required|numeric|greater_than[0]',
-            'harga_satuan.*'    => 'required|numeric'
-        ];
-        
-        $errors = [
-             'bahan_id' => [
-                'required' => 'Anda harus menambahkan minimal 1 item barang.'
-            ]
-        ];
+        $header = $this->pembelianModel->find($id);
+        if (!$header) return $this->response->setJSON(null);
 
-        if (!$this->validate($rules, $errors)) {
-            // Jika validasi gagal, kembalikan dengan error
-            $validationErrors = $this->validator->getErrors();
-            
-            // Cek error 'is_unique' atau 'required' di item
-            $errorMsg = 'Data gagal disimpan. ';
-            if (isset($validationErrors['kode_pembelian'])) {
-                $errorMsg .= $validationErrors['kode_pembelian'];
-            } elseif (isset($validationErrors['bahan_id'])) {
-                 $errorMsg .= $validationErrors['bahan_id'];
-            }
-            
-            session()->setFlashdata('error', $errorMsg);
-            return redirect()->back()->withInput();
-        }
-
-        // --- 2. Simpan Data Induk (Pembelian) ---
-        $db = \Config\Database::connect();
-        $db->transStart(); // Mulai Database Transaction
-
-        try {
-            $pembelianData = [
-                'kode_pembelian'    => $this->request->getPost('kode_pembelian'),
-                'pemasok_id'        => $this->request->getPost('pemasok_id'),
-                'tanggal_pembelian' => $this->request->getPost('tanggal_pembelian'),
-                'status_pembelian'  => $this->request->getPost('status_pembelian'),
-                'status_pembayaran' => $this->request->getPost('status_pembayaran'),
-                'catatan'           => $this->request->getPost('catatan'),
-                'total_harga'       => 0 // Kita isi 0 dulu, akan di-update nanti
-            ];
-
-            $this->pembelianModel->insert($pembelianData);
-            $pembelianID = $this->pembelianModel->getInsertID(); // Ambil ID dari data yg baru disimpan
-
-            // --- 3. Simpan Data Detail (Item Barang) ---
-            $bahan_ids     = $this->request->getPost('bahan_id');
-            $jumlah_pesan  = $this->request->getPost('jumlah_pesan');
-            $harga_satuan  = $this->request->getPost('harga_satuan');
-            
-            $grandTotal = 0;
-
-            if (!empty($bahan_ids)) {
-                foreach ($bahan_ids as $index => $bahan_id) {
-                    $jml_pesan = (float) $jumlah_pesan[$index];
-                    $harga     = (float) $harga_satuan[$index];
-                    $subtotal  = $jml_pesan * $harga;
-                    
-                    $jml_diterima = 0;
-                    // Jika status pembelian "Selesai", anggap semua barang langsung diterima
-                    if($pembelianData['status_pembelian'] == 'Selesai') {
-                        $jml_diterima = $jml_pesan;
-                    }
-
-                    $detailData = [
-                        'pembelian_id'  => $pembelianID,
-                        'bahan_id'      => $bahan_id,
-                        'jumlah_pesan'  => $jml_pesan,
-                        'jumlah_diterima' => $jml_diterima, // Logika barang diterima
-                        'harga_satuan'  => $harga,
-                        'subtotal'      => $subtotal
-                    ];
-
-                    $this->detailPembelianModel->insert($detailData);
-                    $grandTotal += $subtotal;
-                }
-            }
-
-            // --- 4. Update Total Harga di Tabel Induk ---
-            $this->pembelianModel->update($pembelianID, ['total_harga' => $grandTotal]);
-
-            // --- 5. Update Total Pembelian di Pemasok ---
-            $this->pemasokModel
-                ->where('pemasok_id', $pembelianData['pemasok_id'])
-                ->set('total_pembelian', 'total_pembelian + ' . $grandTotal, false)
-                ->update();
-
-            $db->transComplete(); // Selesaikan Transaction
-
-            return redirect()->to('/pembelian')->with('success', 'Data pembelian baru berhasil disimpan.');
-        
-        } catch (Exception $e) {
-            $db->transRollback(); // Batalkan semua jika ada error
-            session()->setFlashdata('error', 'Terjadi kesalahan: ' . $e->getMessage());
-            return redirect()->back()->withInput();
-        }
-    }
-
-    // ================== EDIT (Akan kita buat nanti) ==================
-    public function edit($id)
-    {
-        // Halaman edit kini jadi sangat kompleks, kita akan buat di langkah berikutnya
-        return redirect()->to('/pembelian/detail/' . $id)->with('error', 'Halaman edit belum di-upgrade.');
-    }
-
-    // ================== UPDATE (Kosongkan dulu) ==================
-    public function update($id)
-    {
-       // Logika update akan dirombak total
-       return redirect()->to('/pembelian');
-    }
-
-    // ================== DELETE (Diperbarui) ==================
-    public function delete($id)
-    {
-        $pembelian = $this->pembelianModel->find($id);
-
-        if ($pembelian) {
-            $db = \Config\Database::connect();
-            $db->transStart();
-            try {
-                $pemasokId  = $pembelian['pemasok_id'];
-                $totalHarga = (float) $pembelian['total_harga'];
-
-                // 1. Kurangi total pembelian dari Pemasok
-                if ($pemasokId && $totalHarga > 0) {
-                    $this->pemasokModel
-                         ->where('pemasok_id', $pemasokId)
-                         ->set('total_pembelian', 'total_pembelian - ' . $totalHarga, false)
-                         ->update();
-                }
-
-                // 2. Hapus data pembelian (detail_pembelian akan ikut terhapus otomatis berkat 'ON DELETE CASCADE' di SQL)
-                $this->pembelianModel->delete($id);
-
-                $db->transComplete();
-                return redirect()->to('/pembelian')->with('success', 'Data pembelian berhasil dihapus.');
-           
-            } catch (Exception $e) {
-                $db->transRollback();
-                session()->setFlashdata('error', 'Data gagal dihapus. Terjadi kesalahan: ' . $e->getMessage());
-                return redirect()->to('/pembelian');
-            }
-        }
-        return redirect()->to('/pembelian')->with('error', 'Data pembelian tidak ditemukan.');
-    }
-
-    // ================== FUNGSI utang (Sudah Benar) ==================
-    public function utang($pemasok_id = null)
-    {
-        if ($pemasok_id === null) {
-            return redirect()->to('/pemasok')->with('error', 'Pemasok tidak valid.');
-        }
-        $pemasok = $this->pemasokModel->find($pemasok_id);
-        if (!$pemasok) {
-            return redirect()->to('/pemasok')->with('error', 'Data pemasok tidak ditemukan.');
-        }
-            
-        // --- QUERY BARU YANG MENGHITUNG TOTAL BARANG DARI DETAIL ---
-         $pembelian = $this->pembelianModel
-            ->select('pembelian.*, pemasok.nama_pemasok, SUM(detail_pembelian.jumlah_pesan) as total_barang')
-            ->join('pemasok', 'pemasok.pemasok_id = pembelian.pemasok_id', 'left')
-            ->join('detail_pembelian', 'detail_pembelian.pembelian_id = pembelian.pembelian_id', 'left')
-            ->where('pembelian.pemasok_id', $pemasok_id)
-            ->where('pembelian.status_pembayaran', 'Belum Lunas')
-            ->groupBy('pembelian.pembelian_id') // Group berdasarkan pembelian
+        $detail = $this->detailModel
+            ->select('detail_pembelian.*, produk.nama_produk')
+            ->join('produk', 'produk.produk_id = detail_pembelian.produk_id')
+            ->where('pembelian_id', $id)
             ->findAll();
 
-        $data = [
-            'title'     => 'Data utang ke ' . $pemasok['nama_pemasok'],
-            'pemasok'   => $pemasok,
-            'pembelian' => $pembelian, 
-        ];
-        return view('Pemasok/utang', $data);
+        return $this->response->setJSON([
+            'header' => $header,
+            'detail' => $detail
+        ]);
+    }
+
+    public function update($id)
+    {
+        // 1. Ambil Data Input
+        $produk_id  = $this->request->getPost('produk_id');
+
+        if (empty($produk_id)) {
+            return redirect()->back()->withInput()->with('error', 'Belum ada produk yang dipilih!');
+        }
+
+        $produk_id  = array_values($produk_id);
+        $jumlah     = array_values($this->request->getPost('jumlah') ?? []);
+        $harga_beli = array_values($this->request->getPost('harga') ?? []);
+
+        return redirect()->to('/pembelian')->with('error', 'Fitur update stok kompleks belum diaktifkan.');
+    }
+
+    public function delete($id)
+    {
+        $transaksi = $this->pembelianModel->find($id);
+        if (!$transaksi) {
+            return redirect()->to('/pembelian')->with('error', 'Data tidak ditemukan.');
+        }
+
+        $this->db->transStart();
+
+        try {
+            $pembelianID = $transaksi['pembelian_id'];
+
+            // 1. Kembalikan Stok (Kurangi Stok karena pembelian dibatalkan)
+            $details = $this->detailModel->where('pembelian_id', $pembelianID)->findAll();
+            if ($details && $transaksi['status_pembelian'] == 'Selesai') {
+                foreach ($details as $item) {
+                    $produk = $this->produkModel->find($item['produk_id']);
+                    if ($produk) {
+                        $stokBaru = $produk['stok'] - $item['jumlah_diterima'];
+                        // Cegah minus jika perlu
+                        $this->produkModel->update($item['produk_id'], ['stok' => $stokBaru]);
+                    }
+                }
+            }
+
+            // 2. Hapus Jurnal
+            $id_transaksi_jurnal = 'BELI-' . $pembelianID;
+            $this->jurnalModel->where('id_transaksi', $id_transaksi_jurnal)->delete();
+
+            // 3. Hapus Data
+            $this->detailModel->where('pembelian_id', $pembelianID)->delete();
+            $this->pembelianModel->delete($pembelianID);
+
+            $this->db->transComplete();
+
+            return redirect()->to('/pembelian')->with('success', 'Transaksi berhasil dihapus.');
+        } catch (\Exception $e) {
+            $this->db->transRollback();
+            return redirect()->to('/pembelian')->with('error', 'Gagal menghapus: ' . $e->getMessage());
+        }
     }
 }
